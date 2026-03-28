@@ -411,24 +411,48 @@ jobs:
         ADD_ZRAM: ${{ inputs.add_zram }}
         LTO_MODE: ${{ inputs.lto_mode }}
       run: |
+        set -euxo pipefail
         [[ "${LTO_OVERRIDE:-}" == "none" ]] && export LTO_MODE=none
         [[ "${RUST_BUILD_REQUIRED:-}" == "true" ]] && export ADD_RUST_BUILD=true
 
         OGKI_DEFCONFIG_SCRIPT="$OGKI_HELPERS/assemble-ogki-defconfig.sh"
+        FRAGMENT="$GITHUB_WORKSPACE/$VERSION_DIR/defconfig.fragment"
+        HELPERS="$GITHUB_WORKSPACE/$VERSION_DIR/build-helpers"
+
+        echo "=== DEBUG PATHS ==="
+        echo "SYNC_DIR=$SYNC_DIR"
+        echo "KERNEL_COMMON=$KERNEL_COMMON"
+        echo "DEFCONFIG=$DEFCONFIG"
+        echo "DEFCONFIG_FRAGMENT=$DEFCONFIG_FRAGMENT"
+        echo "OGKI_HELPERS=$OGKI_HELPERS"
+        echo "VERSION_DIR=$VERSION_DIR"
+        echo "HELPERS=$HELPERS"
+        echo "FRAGMENT=$FRAGMENT"
+        echo "OGKI_DEFCONFIG_SCRIPT=$OGKI_DEFCONFIG_SCRIPT"
+
+        echo "=== DEBUG FILE CHECK ==="
+        ls -ld "$SYNC_DIR" "$KERNEL_COMMON" || true
+        ls -ld "$(dirname "$DEFCONFIG")" "$(dirname "$DEFCONFIG_FRAGMENT")" || true
+        ls -l "$DEFCONFIG" || true
+        ls -l "$FRAGMENT" || true
+        ls -l "$HELPERS" || true
+        ls -l "$HELPERS/assemble-defconfig.sh" || true
+        ls -l "$OGKI_DEFCONFIG_SCRIPT" || true
+
         if [ -f "$OGKI_DEFCONFIG_SCRIPT" ]; then
           KCONFIG_SEARCH_DIR="$KERNEL_COMMON" \
-            bash "$OGKI_DEFCONFIG_SCRIPT" "$DEFCONFIG" "$KSU_VARIANT"
+            bash -x "$OGKI_DEFCONFIG_SCRIPT" "$DEFCONFIG" "$KSU_VARIANT"
         else
-          FRAGMENT="$GITHUB_WORKSPACE/$VERSION_DIR/defconfig.fragment"
-          HELPERS="$GITHUB_WORKSPACE/$VERSION_DIR/build-helpers"
           ASSEMBLE_FLAGS=""
           [[ "$ADD_SUSFS" == "true" ]] && ASSEMBLE_FLAGS="$ASSEMBLE_FLAGS --susfs --overlayfs"
           [[ "$ADD_KPM" == "true" ]] && ASSEMBLE_FLAGS="$ASSEMBLE_FLAGS --kpm"
           [[ "$ADD_ZRAM" == "true" ]] && ASSEMBLE_FLAGS="$ASSEMBLE_FLAGS --zram"
-          bash "$HELPERS/assemble-defconfig.sh" "$FRAGMENT" "$DEFCONFIG_FRAGMENT" "$DEFCONFIG" $ASSEMBLE_FLAGS
+
+          echo "ASSEMBLE_FLAGS=$ASSEMBLE_FLAGS"
+          bash -x "$HELPERS/assemble-defconfig.sh" \
+            "$FRAGMENT" "$DEFCONFIG_FRAGMENT" "$DEFCONFIG" $ASSEMBLE_FLAGS
         fi
 
-        # Explicitly disable KSU_SUSFS when not requested (some KSU variants default it on)
         [[ "$ADD_SUSFS" != "true" ]] && echo "# CONFIG_KSU_SUSFS is not set" >> "$DEFCONFIG"
 
     - name: Build Kernel
