@@ -453,9 +453,8 @@ jobs:
             "$FRAGMENT" "$DEFCONFIG_FRAGMENT" "$DEFCONFIG" $ASSEMBLE_FLAGS
         fi
 
-        if [[ "$ADD_SUSFS" != "true" ]]; then
-          echo "# CONFIG_KSU_SUSFS is not set" >> "$DEFCONFIG"
-        fi
+        [[ "$ADD_SUSFS" != "true" ]] && echo "# CONFIG_KSU_SUSFS is not set" >> "$DEFCONFIG" || true
+
 
     - name: Build Kernel
       working-directory: ${{ env.SYNC_DIR }}
