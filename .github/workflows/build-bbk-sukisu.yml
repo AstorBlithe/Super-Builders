@@ -52,6 +52,10 @@ on:
         description: "SukiSU commit (empty = pinned default)"
         type: string
         default: ""
+      action_build_dynamic_repo:
+        description: "Action-Build style dynamic manifest owner (Ace5 only)"
+        type: string
+        default: "Numbersf"
   workflow_call:
     inputs:
       device:
@@ -87,6 +91,9 @@ on:
       sukisu_commit:
         type: string
         default: ""
+      action_build_dynamic_repo:
+        type: string
+        default: "Numbersf"
 
 jobs:
   download-dependencies:
@@ -218,21 +225,66 @@ jobs:
         echo "Device: $DEVICE_NAME ($BRAND) | SoC: $SOC ($CODENAME) | Kernel: $KERNEL_VER | Android: $ANDROID_VER"
 
     - name: Repo Init and Sync
+      env:
+        ACTION_BUILD_DYNAMIC_REPO: ${{ inputs.action_build_dynamic_repo }}
       run: |
         SYNC_DIR="$GITHUB_WORKSPACE/ogki-source"
         mkdir -p "$SYNC_DIR"
         cd "$SYNC_DIR"
 
+        MANIFEST_URL="https://github.com/${MANIFEST_REPO}.git"
+        RESOLVED_MANIFEST_BRANCH="$MANIFEST_BRANCH"
+        USE_LOCAL_XML=false
+        XML_TMP="$SYNC_DIR/.repo/manifests/local.xml"
+
+        # Align OnePlus Ace 5 manifest resolution with Action-Build fallback strategy.
+        # Priority: OnePlusOSS/kernel_manifest -> DynamicOwner/kernel_manifest -> Numbersf/Kernel_Manifest_Appendix
+        if [ "$DEVICE_KEY" = "oneplus_ace5_b" ]; then
+          DYNAMIC_OWNER="${ACTION_BUILD_DYNAMIC_REPO:-Numbersf}"
+          declare -a SOURCES=(
+            "OnePlusOSS|kernel_manifest"
+            "${DYNAMIC_OWNER}|kernel_manifest"
+            "Numbersf|Kernel_Manifest_Appendix"
+          )
+
+          for SRC in "${SOURCES[@]}"; do
+            OWNER="${SRC%%|*}"
+            REPO_NAME="${SRC##*|}"
+            echo "Trying manifest source: ${OWNER}/${REPO_NAME}"
+
+            BRANCHES=$(git ls-remote --heads "https://github.com/${OWNER}/${REPO_NAME}.git" | sed 's|.*refs/heads/||')
+            [ -z "$BRANCHES" ] && continue
+
+            for BR in $BRANCHES; do
+              XML_URL="https://raw.githubusercontent.com/${OWNER}/${REPO_NAME}/${BR}/${MANIFEST_FILE}"
+              if curl -sf --head "$XML_URL" >/dev/null; then
+                mkdir -p "$SYNC_DIR/.repo/manifests"
+                curl -fsSL "$XML_URL" -o "$XML_TMP"
+                MANIFEST_URL="https://github.com/${OWNER}/${REPO_NAME}.git"
+                RESOLVED_MANIFEST_BRANCH="$BR"
+                USE_LOCAL_XML=true
+                echo "::notice::Ace5 manifest resolved from ${OWNER}/${REPO_NAME}@${BR}/${MANIFEST_FILE}"
+
+                break 2
+              fi
+            done
+          done
+        fi
+
         LOCAL_MANIFEST="$GITHUB_WORKSPACE/manifests/bbk/${MANIFEST_FILE}"
         if [ -f "$LOCAL_MANIFEST" ]; then
           mkdir -p .repo/manifests
           cp "$LOCAL_MANIFEST" .repo/manifests/local.xml
-          repo init -u "https://github.com/${MANIFEST_REPO}.git" \
-            -b "refs/heads/${MANIFEST_BRANCH}" -m local.xml \
+          repo init -u "$MANIFEST_URL" \
+            -b "refs/heads/${RESOLVED_MANIFEST_BRANCH}" -m local.xml \
+            --depth=1 --no-clone-bundle --no-tags
+        elif [ "$USE_LOCAL_XML" = "true" ]; then
+          repo init -u "$MANIFEST_URL" \
+            -b "refs/heads/${RESOLVED_MANIFEST_BRANCH}" -m local.xml \
             --depth=1 --no-clone-bundle --no-tags
         else
-          repo init -u "https://github.com/${MANIFEST_REPO}.git" \
-            -b "refs/heads/${MANIFEST_BRANCH}" \
+          repo init -u "$MANIFEST_URL" \
+            -b "refs/heads/${RESOLVED_MANIFEST_BRANCH}" \
             -m "${MANIFEST_FILE}" --depth=1
         fi
 
@@ -429,7 +481,9 @@ jobs:
         fi
 
         # Explicitly disable KSU_SUSFS when not requested (some KSU variants default it on)
-        [[ "$ADD_SUSFS" != "true" ]] && echo "# CONFIG_KSU_SUSFS is not set" >> "$DEFCONFIG"
+        if [[ "$ADD_SUSFS" != "true" ]]; then
+          echo "# CONFIG_KSU_SUSFS is not set" >> "$DEFCONFIG"
+        fi
 
     - name: Build Kernel
       working-directory: ${{ env.SYNC_DIR }}
